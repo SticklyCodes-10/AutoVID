@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       model:
-        description: "OpenCode model ID (provider/model), e.g. anthropic/claude-sonnet-4-5"
+        description: "OpenCode model ID (provider/model), e.g. opencode/deepseek-v4.1-flash-free"
         required: true
         type: string
 
@@ -105,7 +105,9 @@ jobs:
           - Do not finish until at least one final, non-selftest MP4 exists under $GITHUB_WORKSPACE/output/.
           EOF
 
-          opencode run --standalone --auto --model "$MODEL" --dir "$GITHUB_WORKSPACE" \
+          # OpenCode run has no --dir flag; set the process working directory instead.
+          cd "$GITHUB_WORKSPACE"
+          opencode run --standalone --auto --model "$MODEL" \
             "$(cat "$RUNNER_TEMP/faceless-shorts-task.txt")"
 
       - name: Package all videos and project assets into one ZIP
