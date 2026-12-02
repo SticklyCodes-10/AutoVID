@@ -38,7 +38,10 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg zip git             libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1             libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2t64             libxshmfence1 libgtk-3-0
+          sudo apt-get install -y ffmpeg zip git \
+  libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1 \
+  libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2t64 \
+  libxshmfence1 libgtk-3-0
 
       - name: Install Google Chrome
         id: chrome
@@ -86,7 +89,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/output"
 
           cat > "$RUNNER_TEMP/faceless-shorts-task.txt" <<EOF
-          Use the installed `faceless-shorts` skill to create and render a complete vertical YouTube Short from the user's prompt below.
+          Use the installed faceless-shorts skill to create and render a complete vertical YouTube Short from the user's prompt below.
 
           USER PROMPT:
           $VIDEO_PROMPT
