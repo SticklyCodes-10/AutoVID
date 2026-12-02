@@ -1,0 +1,142 @@
+name: Generate Faceless Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "What should the faceless Short be about? Include a style if you have one."
+        required: true
+        type: string
+      model:
+        description: "OpenCode model ID (provider/model), e.g. anthropic/claude-sonnet-4-5"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate video with OpenCode
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out AutoVID
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg zip git             libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1             libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2t64             libxshmfence1 libgtk-3-0
+
+      - name: Install Google Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+
+      - name: Install OpenCode
+        run: npm install --global @opencode/cli
+
+      - name: Install the Faceless Shorts skill
+        run: |
+          mkdir -p "$HOME/.config/opencode/skills"
+          git clone --depth 1 https://github.com/Ramshad-dev/faceless-shorts.git \
+            "$HOME/.config/opencode/skills/faceless-shorts"
+
+      - name: Set up voice, captions and rendering tools
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          bash "$HOME/.config/opencode/skills/faceless-shorts/scripts/setup.sh"
+
+      - name: Generate the Short with OpenCode
+        env:
+          VIDEO_PROMPT: ${{ inputs.prompt }}
+          MODEL: ${{ inputs.model }}
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          SOFTWARE_GL: "1"
+          QS: "&res=0.6&aa=0&shadow=1024"
+          FPS: "24"
+          # Add the matching provider key under Settings > Secrets and variables > Actions.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          cat > "$RUNNER_TEMP/faceless-shorts-task.txt" <<EOF
+          Use the installed `faceless-shorts` skill to create and render a complete vertical YouTube Short from the user's prompt below.
+
+          USER PROMPT:
+          $VIDEO_PROMPT
+
+          EXECUTION REQUIREMENTS:
+          - This workflow_dispatch run is the user's approval to create the video. Do not stop to ask questions, present a plan for approval, or wait for a "Build it" reply.
+          - Infer the best matching style from the topic. If the user did not specify a style and the topic is ambiguous, choose the best fit and proceed.
+          - Use the skill's normal defaults for anything unspecified (narration, voice, length, music and captions).
+          - Read the skill instructions and the selected style's STYLE.md. Follow its production steps, render the finished MP4, and perform the available visual/audio quality checks.
+          - Keep the complete project, source code, narration, captions, review images, video renders and all other generated assets under: $GITHUB_WORKSPACE/output/
+          - When creating a project with scripts/new_video.sh, pass --dir "$GITHUB_WORKSPACE/output" so it is saved there.
+          - Do not upload or publish the video anywhere. The only delivery is the GitHub Actions artifact.
+          - Do not finish until at least one final, non-selftest MP4 exists under $GITHUB_WORKSPACE/output/.
+          EOF
+
+          opencode run --standalone --auto --model "$MODEL" --dir "$GITHUB_WORKSPACE" \
+            "$(cat "$RUNNER_TEMP/faceless-shorts-task.txt")"
+
+      - name: Package all videos and project assets into one ZIP
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/autovid-package"
+
+          if [ -d "$GITHUB_WORKSPACE/output" ]; then
+            cp -a "$GITHUB_WORKSPACE/output/." "$RUNNER_TEMP/autovid-package/"
+          fi
+
+          # Also collect the skill's default project location if the agent used it.
+          if [ -d "$HOME/faceless-shorts" ]; then
+            mkdir -p "$RUNNER_TEMP/autovid-package/faceless-shorts"
+            cp -a "$HOME/faceless-shorts/." "$RUNNER_TEMP/autovid-package/faceless-shorts/"
+          fi
+
+          if ! find "$RUNNER_TEMP/autovid-package" -type f -iname '*.mp4' -print -quit | grep -q .; then
+            echo "No MP4 was produced. Refusing to upload an empty artifact."
+            exit 1
+          fi
+
+          cd "$RUNNER_TEMP"
+          zip -qr "$GITHUB_WORKSPACE/faceless-shorts-output.zip" autovid-package
+          echo "Packaged files:"
+          find "$RUNNER_TEMP/autovid-package" -type f | sort
+
+      - name: Upload ZIP artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: faceless-shorts-output
+          path: faceless-shorts-output.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
