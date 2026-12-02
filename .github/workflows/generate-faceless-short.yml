@@ -124,7 +124,7 @@ jobs:
             cp -a "$HOME/faceless-shorts/." "$RUNNER_TEMP/autovid-package/faceless-shorts/"
           fi
 
-          if ! find "$RUNNER_TEMP/autovid-package" -type f -iname '*.mp4' -print -quit | grep -q .; then
+          if ! find "$RUNNER_TEMP/autovid-package" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print -quit | grep -q .; then
             echo "No MP4 was produced. Refusing to upload an empty artifact."
             exit 1
           fi
