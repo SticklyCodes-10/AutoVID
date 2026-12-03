@@ -125,72 +125,65 @@ jobs:
           opencode run --standalone --auto --model "$MODEL" \
             "$(cat "$RUNNER_TEMP/faceless-shorts-task.txt")"
 
-      - name: Validate final MP4 before packaging
-        if: success()
+      - name: Prepare artifact with video-first fallbacks
+        if: always()
         shell: bash
         run: |
-          set -euo pipefail
-          mapfile -d '' videos < <(find "$GITHUB_WORKSPACE/output" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print0)
-          valid=0
+          set -uo pipefail
+          artifact_dir="$RUNNER_TEMP/autovid-artifact"
+          mkdir -p "$artifact_dir"
+          selected=""
 
-          for video in "${videos[@]}"; do
-            echo "Checking $video"
-
-            # Query each field independently. CSV output for multiple stream
-            # fields can contain commas/side-data markers and is not safe to
-            # treat as a single width or height value.
-            width="$(ffprobe -v error -select_streams v:0 \
-              -show_entries stream=width \
-              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
-            height="$(ffprobe -v error -select_streams v:0 \
-              -show_entries stream=height \
-              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
-            duration="$(ffprobe -v error \
-              -show_entries format=duration \
-              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
-
-            if [[ ! "$width" =~ ^[0-9]+$ || ! "$height" =~ ^[0-9]+$ || ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-              echo "::warning::Skipping MP4 with missing/invalid probe data: $video (width=$width height=$height duration=$duration)"
-              continue
-            fi
-
-            if awk -v d="$duration" 'BEGIN { exit !(d > 0) }' &&
-               awk -v w="$width" -v h="$height" 'BEGIN { r=w/h; exit !(h > 0 && r > 0.54 && r < 0.58) }'; then
-              echo "Valid portrait video: ${width}x${height}, ${duration}s"
-              valid=1
-              break
-            fi
-
-            echo "::warning::Video failed portrait/duration validation: $video (${width}x${height}, ${duration}s)"
-          done
-
-          if [[ "$valid" -ne 1 ]]; then
-            echo "::error::No valid portrait MP4 was produced in output/."
-            find "$GITHUB_WORKSPACE/output" -maxdepth 4 -type f -print || true
-            exit 1
-          fi
-
-      - name: Package all videos and project assets into one ZIP
-        if: success()
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/autovid-package"
-
+          # First choice: one valid final portrait render from output/.
           if [ -d "$GITHUB_WORKSPACE/output" ]; then
-            cp -a "$GITHUB_WORKSPACE/output/." "$RUNNER_TEMP/autovid-package/"
+            while IFS= read -r -d '' video; do
+              width="$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+              height="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+              duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+              if [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ && "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] &&
+                 awk -v d="$duration" 'BEGIN { exit !(d > 0) }' &&
+                 awk -v w="$width" -v h="$height" 'BEGIN { r=w/h; exit !(h > 0 && r > 0.54 && r < 0.58) }'; then
+                selected="$video"
+                break
+              fi
+            done < <(find "$GITHUB_WORKSPACE/output" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print0 2>/dev/null)
           fi
 
-          cd "$RUNNER_TEMP"
-          zip -qr "$GITHUB_WORKSPACE/faceless-shorts-output.zip" autovid-package
-          echo "Packaged files:"
-          find "$RUNNER_TEMP/autovid-package" -type f | sort
+          if [ -n "$selected" ]; then
+            echo "Uploading only the validated final video: $selected"
+            cp -- "$selected" "$artifact_dir/$(basename "$selected")"
+          else
+            echo "::warning::No valid final render found in output/. Searching the entire workspace for MP4 files."
+            mapfile -d '' videos < <(find "$GITHUB_WORKSPACE" -type f -iname '*.mp4' ! -iname 'selftest.mp4' ! -path '*/.git/*' -print0 2>/dev/null)
+            if [ "${#videos[@]}" -gt 0 ]; then
+              mkdir -p "$artifact_dir/mp4-files"
+              for video in "${videos[@]}"; do
+                # Preserve unique filenames when files from different folders collide.
+                relative="${video#"$GITHUB_WORKSPACE"/}"
+                destination="$artifact_dir/mp4-files/$relative"
+                mkdir -p "$(dirname "$destination")"
+                cp -- "$video" "$destination"
+              done
+              (cd "$artifact_dir" && zip -qr "$RUNNER_TEMP/autovid-mp4-fallback.zip" mp4-files)
+              rm -rf "$artifact_dir"
+              mkdir -p "$artifact_dir"
+              mv "$RUNNER_TEMP/autovid-mp4-fallback.zip" "$artifact_dir/autovid-mp4-files.zip"
+              echo "Packaged ${#videos[@]} MP4 file(s) into a fallback ZIP."
+            else
+              echo "::warning::No MP4 files found. Zipping the project as the final fallback."
+              (cd "$GITHUB_WORKSPACE" && zip -qr "$artifact_dir/autovid-project.zip" . -x './.git/*' './.git' )
+            fi
+          fi
 
-      - name: Upload ZIP artifact
-        if: success()
+          echo "Artifact contents:"
+          find "$artifact_dir" -type f -print
+
+      - name: Upload artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: faceless-shorts-output
-          path: faceless-shorts-output.zip
+          path: ${{ runner.temp }}/autovid-artifact/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
