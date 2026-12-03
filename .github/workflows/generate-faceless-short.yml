@@ -132,25 +132,38 @@ jobs:
           set -euo pipefail
           mapfile -d '' videos < <(find "$GITHUB_WORKSPACE/output" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print0)
           valid=0
+
           for video in "${videos[@]}"; do
             echo "Checking $video"
-            probe="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -show_entries format=duration -of csv=p=0 "$video" || true)"
-            if [[ -z "$probe" ]]; then
-              echo "::warning::Skipping invalid MP4: $video"
+
+            # Query each field independently. CSV output for multiple stream
+            # fields can contain commas/side-data markers and is not safe to
+            # treat as a single width or height value.
+            width="$(ffprobe -v error -select_streams v:0 \
+              -show_entries stream=width \
+              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+            height="$(ffprobe -v error -select_streams v:0 \
+              -show_entries stream=height \
+              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+            duration="$(ffprobe -v error \
+              -show_entries format=duration \
+              -of default=noprint_wrappers=1:nokey=1 "$video" 2>/dev/null | head -n1 || true)"
+
+            if [[ ! "$width" =~ ^[0-9]+$ || ! "$height" =~ ^[0-9]+$ || ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+              echo "::warning::Skipping MP4 with missing/invalid probe data: $video (width=$width height=$height duration=$duration)"
               continue
             fi
-            width="$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$video" | head -n1)"
-            height="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$video" | head -n1)"
-            duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$video" | head -n1)"
-            if [[ -n "$width" && -n "$height" && -n "$duration" ]] && \
-               awk "BEGIN { exit !($duration > 0) }" && \
-               awk "BEGIN { exit !(($width / $height > 0.54) && ($width / $height < 0.58)) }"; then
+
+            if awk -v d="$duration" 'BEGIN { exit !(d > 0) }' &&
+               awk -v w="$width" -v h="$height" 'BEGIN { r=w/h; exit !(h > 0 && r > 0.54 && r < 0.58) }'; then
               echo "Valid portrait video: ${width}x${height}, ${duration}s"
               valid=1
               break
             fi
+
             echo "::warning::Video failed portrait/duration validation: $video (${width}x${height}, ${duration}s)"
           done
+
           if [[ "$valid" -ne 1 ]]; then
             echo "::error::No valid portrait MP4 was produced in output/."
             find "$GITHUB_WORKSPACE/output" -maxdepth 4 -type f -print || true
