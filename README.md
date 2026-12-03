@@ -1,8 +1,10 @@
-# AutoVID — Faceless Shorts on GitHub Actions
+# AutoVID — just an automated video creator via GitHub Actions
 
-Generate a complete faceless YouTube Short with OpenCode in GitHub Actions. Each run asks for a video prompt and an OpenCode model, renders the video in the cloud, bundles the full project and assets into one ZIP, and uploads that ZIP as a workflow artifact.
+Generate a complete faceless YouTube Short with OpenCode in GitHub Actions. Each run asks for a video prompt and an OpenCode model, renders the video in the cloud, bundles the video/full project and assets into one ZIP, and uploads that ZIP as a workflow artifact.
 
 ## Run it
+
+**FORK THIS REPO**
 
 1. Open the **Actions** tab.
 2. Select **Generate Faceless Short**.
@@ -46,9 +48,23 @@ Only add the secret for the provider you intend to use. Never put API keys in th
 - Runs OpenCode non-interactively with your selected model and prompt. Starting the workflow counts as approval to build, so it does not pause for the skill's intermediate plan confirmation.
 - Saves the complete project under `output/`, zips the generated videos and assets, and uploads one artifact.
 
-The runner is temporary, so setup and model downloads are repeated on each run. Jobs can run for up to six hours. The artifact is retained for 14 days.
+## The Catch
 
-## Notes
+1. If Your fork is private, GitHub will bill you $0.74 (for 2h 10m)
 
-- The skill is cloned from its OpenCode-compatible upstream repository at runtime; it is not copied into this repository.
-- The generated video is not automatically published to YouTube or uploaded to any external service.
+2. if your fork is public, Anyone can see your actions (others cannot run unless with your permission as a contributor)
+
+3. MODIFYING OPENCODE SUCH SO A MODEL IS BEING DOWNLOADED AND USED ON GITHUB SERVERS AS A PUBLIC FORK IS A VIOLATION OF GITHUB TERMS OF SERVICE AND WILL GET YOUR ACCOUNT SUSPENDED (don't worry, this report doesn't do that :) )
+
+4. The runner is temporary, so setup and model downloads are repeated on each run. Jobs can run for up to six hours. The artifact is retained for 14 days.
+
+5. Tokens are limited to 200k on some models per workflow (this is due to opencode models being ran for free on their cloud servers)
+
+6. It takes 2 hours (prompt: what happens if GTA 6 is delayed the final second?) and 11 minutes (prompt: say hi for 1 second) (both use opencode/deepseek-v4.1-flash-free)
+It depends on model, prompt, length, style
+
+
+
+
+
+
