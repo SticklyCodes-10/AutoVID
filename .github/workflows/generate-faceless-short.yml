@@ -130,12 +130,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          videos=("$GITHUB_WORKSPACE"/output/*.mp4 "$GITHUB_WORKSPACE"/output/**/*.mp4)
+          mapfile -d '' videos < <(find "$GITHUB_WORKSPACE/output" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print0)
           valid=0
           for video in "${videos[@]}"; do
-            [[ -f "$video" ]] || continue
-            [[ "$(basename "$video")" == "selftest.mp4" ]] && continue
             echo "Checking $video"
             probe="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -show_entries format=duration -of csv=p=0 "$video" || true)"
             if [[ -z "$probe" ]]; then
