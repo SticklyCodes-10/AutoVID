@@ -58,6 +58,19 @@ jobs:
           git clone --depth 1 https://github.com/Ramshad-dev/faceless-shorts.git \
             "$HOME/.config/opencode/skills/faceless-shorts"
 
+      - name: Configure OpenCode for non-interactive Actions runs
+        run: |
+          mkdir -p "$HOME/.config/opencode"
+          cat > "$HOME/.config/opencode/opencode.json" <<'EOF'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "permission": {
+              "websearch": "deny",
+              "question": "deny"
+            }
+          }
+          EOF
+
       - name: Set up voice, captions and rendering tools
         env:
           CHROME: ${{ steps.chrome.outputs.chrome-path }}
@@ -94,21 +107,58 @@ jobs:
           USER PROMPT:
           $VIDEO_PROMPT
 
-          EXECUTION REQUIREMENTS:
-          - This workflow_dispatch run is the user's approval to create the video. Do not stop to ask questions, present a plan for approval, or wait for a "Build it" reply.
-          - Infer the best matching style from the topic. If the user did not specify a style and the topic is ambiguous, choose the best fit and proceed.
-          - Use the skill's normal defaults for anything unspecified (narration, voice, length, music and captions).
+          AUTOMATED WORKFLOW REQUIREMENTS:
+          - The workflow_dispatch input is the user's approval to create the video. Do not ask questions, present a plan for approval, or wait for a "Build it?" reply. Choose sensible defaults and proceed.
+          - Do not use web search or ask for interactive approval. Work from the installed skill, its bundled examples, style sheets and documentation. If factual research is needed, use general knowledge and clearly avoid unsupported precise claims.
+          - Infer the best matching style from the topic. If more than one style fits, choose one and continue.
+          - Use the skill's normal defaults for narration, voice, length, music and captions.
           - Read the skill instructions and the selected style's STYLE.md. Follow its production steps, render the finished MP4, and perform the available visual/audio quality checks.
           - Keep the complete project, source code, narration, captions, review images, video renders and all other generated assets under: $GITHUB_WORKSPACE/output/
-          - When creating a project with scripts/new_video.sh, pass --dir "$GITHUB_WORKSPACE/output" so it is saved there.
+          - When creating a project with scripts/new_video.sh, pass --dir "$GITHUB_WORKSPACE/output" so it is saved there. Do not use the default home-directory project location.
           - Do not upload or publish the video anywhere. The only delivery is the GitHub Actions artifact.
-          - Do not finish until at least one final, non-selftest MP4 exists under $GITHUB_WORKSPACE/output/.
+          - IMPORTANT: Never launch rendering, ffmpeg, Chrome capture, voice generation or other required work as a detached/background process. Run every command in the foreground and wait for it to finish successfully before continuing. Do not report completion while a render is still running.
+          - For software-rendered 3D, use the provided SOFTWARE_GL, QS and FPS environment settings. Rendering can take a long time; allow it to finish rather than terminating it or returning early.
+          - Before finishing, verify with ffprobe that at least one final, non-selftest MP4 exists under $GITHUB_WORKSPACE/output/, has a video stream, has non-zero duration, and is portrait (1080x1920 or another 9:16 resolution). If a render is missing or invalid, fix it and render again.
           EOF
 
-          # OpenCode run has no --dir flag; set the process working directory instead.
           cd "$GITHUB_WORKSPACE"
           opencode run --standalone --auto --model "$MODEL" \
             "$(cat "$RUNNER_TEMP/faceless-shorts-task.txt")"
+
+      - name: Validate final MP4 before packaging
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          videos=("$GITHUB_WORKSPACE"/output/*.mp4 "$GITHUB_WORKSPACE"/output/**/*.mp4)
+          valid=0
+          for video in "${videos[@]}"; do
+            [[ -f "$video" ]] || continue
+            [[ "$(basename "$video")" == "selftest.mp4" ]] && continue
+            echo "Checking $video"
+            probe="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -show_entries format=duration -of csv=p=0 "$video" || true)"
+            if [[ -z "$probe" ]]; then
+              echo "::warning::Skipping invalid MP4: $video"
+              continue
+            fi
+            width="$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$video" | head -n1)"
+            height="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$video" | head -n1)"
+            duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$video" | head -n1)"
+            if [[ -n "$width" && -n "$height" && -n "$duration" ]] && \
+               awk "BEGIN { exit !($duration > 0) }" && \
+               awk "BEGIN { exit !(($width / $height > 0.54) && ($width / $height < 0.58)) }"; then
+              echo "Valid portrait video: ${width}x${height}, ${duration}s"
+              valid=1
+              break
+            fi
+            echo "::warning::Video failed portrait/duration validation: $video (${width}x${height}, ${duration}s)"
+          done
+          if [[ "$valid" -ne 1 ]]; then
+            echo "::error::No valid portrait MP4 was produced in output/."
+            find "$GITHUB_WORKSPACE/output" -maxdepth 4 -type f -print || true
+            exit 1
+          fi
 
       - name: Package all videos and project assets into one ZIP
         if: success()
@@ -118,17 +168,6 @@ jobs:
 
           if [ -d "$GITHUB_WORKSPACE/output" ]; then
             cp -a "$GITHUB_WORKSPACE/output/." "$RUNNER_TEMP/autovid-package/"
-          fi
-
-          # Also collect the skill's default project location if the agent used it.
-          if [ -d "$HOME/faceless-shorts" ]; then
-            mkdir -p "$RUNNER_TEMP/autovid-package/faceless-shorts"
-            cp -a "$HOME/faceless-shorts/." "$RUNNER_TEMP/autovid-package/faceless-shorts/"
-          fi
-
-          if ! find "$RUNNER_TEMP/autovid-package" -type f -iname '*.mp4' ! -iname 'selftest.mp4' -print -quit | grep -q .; then
-            echo "No MP4 was produced. Refusing to upload an empty artifact."
-            exit 1
           fi
 
           cd "$RUNNER_TEMP"
