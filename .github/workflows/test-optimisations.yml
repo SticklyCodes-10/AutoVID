@@ -23,7 +23,7 @@ permissions:
 jobs:
   generate:
     name: Generate video with OpenCode
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
 
     steps:
@@ -42,43 +42,20 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system dependencies only when missing
+      - name: Verify preinstalled render tools
         shell: bash
         run: |
           set -euo pipefail
-          needs_install=0
-
-          for command in ffmpeg ffprobe zip git; do
-            if ! command -v "$command" >/dev/null 2>&1; then
-              echo "Missing command: $command"
-              needs_install=1
-            fi
-          done
-
-          for library in libnss3.so libatk-1.0.so.0 libatk-bridge-2.0.so.0 \
-            libX11-xcb.so.1 libXcomposite.so.1 libXdamage.so.1 libXrandr.so.2 \
-            libgbm.so.1 libasound.so.2 libxshmfence.so.1 libgtk-3.so.0; do
-            if ! ldconfig -p 2>/dev/null | grep -F "$library" >/dev/null; then
-              echo "Missing library: $library"
-              needs_install=1
-            fi
-          done
-
-          if [ "$needs_install" -eq 1 ]; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg zip git \
-              libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1 \
-              libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2t64 \
-              libxshmfence1 libgtk-3-0
-          else
-            echo "Runner already has FFmpeg, ZIP, Git and Chrome runtime libraries; skipping apt."
+          command -v ffmpeg
+          command -v ffprobe
+          command -v zip
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -z "$CHROME" ]; then
+            echo "::error::Google Chrome is missing from the ubuntu-24.04 runner image."
+            exit 1
           fi
-
-      - name: Install Google Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@v1
-        with:
-          chrome-version: stable
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          echo "Using preinstalled Chrome: $CHROME"
 
       - name: Install the pinned Faceless Shorts skill
         run: |
@@ -92,6 +69,7 @@ jobs:
       # The skill setup downloads ~0.9 GB of voice/transcription models and builds
       # a Python environment plus the motion renderer. Restore those assets first.
       - name: Restore generation dependencies and model cache
+        id: generation-cache
         uses: actions/cache@v4
         with:
           path: |
@@ -103,7 +81,7 @@ jobs:
           key: faceless-assets-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-node22-${{ env.FACELESS_SKILL_REF }}
 
       - name: Install OpenCode
-        run: npm install --global @opencode/cli
+        run: npm install --global --prefer-offline @opencode/cli
 
       - name: Configure OpenCode for non-interactive Actions runs
         run: |
@@ -119,8 +97,9 @@ jobs:
           EOF
 
       - name: Set up voice, captions and rendering tools
+        if: steps.generation-cache.outputs.cache-hit != 'true'
         env:
-          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          CHROME: ${{ env.CHROME }}
         run: |
           bash "$HOME/.config/opencode/skills/faceless-shorts/scripts/setup.sh"
 
@@ -128,7 +107,7 @@ jobs:
         env:
           VIDEO_PROMPT: ${{ inputs.prompt }}
           MODEL: ${{ inputs.model }}
-          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          CHROME: ${{ env.CHROME }}
           SOFTWARE_GL: "1"
           QS: "&res=0.6&aa=0&shadow=1024"
           FPS: "24"
@@ -159,13 +138,13 @@ jobs:
           - Do not use web search or ask for interactive approval. Work from the installed skill, its bundled examples, style sheets and documentation. If factual research is needed, use general knowledge and clearly avoid unsupported precise claims.
           - Infer the best matching style from the topic. If more than one style fits, choose one and continue.
           - Use the skill's normal defaults for narration, voice, length, music and captions.
-          - Read the skill instructions and the selected style's STYLE.md. Follow its production steps, render the finished MP4, and perform the available visual/audio quality checks.
+          - Read SKILL.md and the selected style's STYLE.md once. Follow the normal production pipeline and render the final MP4 once. Do not run the all-styles self-test, create throwaway renders, or repeat setup/model downloads.
           - Keep the complete project, source code, narration, captions, review images, video renders and all other generated assets under: $GITHUB_WORKSPACE/output/
           - When creating a project with scripts/new_video.sh, pass --dir "$GITHUB_WORKSPACE/output" so it is saved there. Do not use the default home-directory project location.
           - Do not upload or publish the video anywhere. The only delivery is the GitHub Actions artifact.
           - IMPORTANT: Never launch rendering, ffmpeg, Chrome capture, voice generation or other required work as a detached/background process. Run every command in the foreground and wait for it to finish successfully before continuing. Do not report completion while a render is still running.
-          - For software-rendered 3D, use the provided SOFTWARE_GL, QS and FPS environment settings. Rendering can take a long time; allow it to finish rather than terminating it or returning early.
-          - Before finishing, verify with ffprobe that at least one final, non-selftest MP4 exists under $GITHUB_WORKSPACE/output/, has a video stream, has non-zero duration, and is portrait (1080x1920 or another 9:16 resolution). If a render is missing or invalid, fix it and render again.
+          - Preserve 1080x1920 output, 24 fps, narration/caption sync, and the existing render-quality settings. For software-rendered 3D, use SOFTWARE_GL, QS and FPS exactly as provided. Never lower resolution, frame rate, anti-aliasing quality, shadow quality, or encoding quality to save time.
+          - Do one concise final QA pass: verify the final MP4 with ffprobe (video stream, positive duration, portrait 9:16) and inspect the skill's final contact sheet/key frames once. Only rebuild if a concrete blocking defect is found; allow at most one corrective rebuild.
           EOF
 
           cd "$GITHUB_WORKSPACE"
