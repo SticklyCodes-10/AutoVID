@@ -8,9 +8,10 @@ on:
         required: true
         type: string
       model:
-        description: "OpenCode model ID (provider/model), e.g. opencode/deepseek-v4.1-flash-free"
+        description: "OpenCode model ID (provider/model)"
         required: true
         type: string
+        default: "opencode/deepseek-v4.1-flash-free"
 
 permissions:
   contents: read
