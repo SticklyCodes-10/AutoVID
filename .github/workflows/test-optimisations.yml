@@ -42,6 +42,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install cached static FFmpeg
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: "release"
+          architecture: "x64"
+          linking-type: "static"
+
       - name: Verify preinstalled render tools
         shell: bash
         run: |
@@ -99,7 +106,6 @@ jobs:
       - name: Set up voice, captions and rendering tools
         if: steps.generation-cache.outputs.cache-hit != 'true'
         env:
-          CHROME: ${{ env.CHROME }}
         run: |
           bash "$HOME/.config/opencode/skills/faceless-shorts/scripts/setup.sh"
 
@@ -107,7 +113,6 @@ jobs:
         env:
           VIDEO_PROMPT: ${{ inputs.prompt }}
           MODEL: ${{ inputs.model }}
-          CHROME: ${{ env.CHROME }}
           SOFTWARE_GL: "1"
           QS: "&res=0.6&aa=0&shadow=1024"
           FPS: "24"
