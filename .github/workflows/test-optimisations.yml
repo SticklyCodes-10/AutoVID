@@ -47,7 +47,6 @@ jobs:
         with:
           ffmpeg-version: "release"
           architecture: "x64"
-          linking-type: "static"
 
       - name: Verify preinstalled render tools
         shell: bash
