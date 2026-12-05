@@ -104,7 +104,6 @@ jobs:
 
       - name: Set up voice, captions and rendering tools
         if: steps.generation-cache.outputs.cache-hit != 'true'
-        env:
         run: |
           bash "$HOME/.config/opencode/skills/faceless-shorts/scripts/setup.sh"
 
